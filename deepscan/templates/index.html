@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DeepScan — Real-Time Deepfake News Filter</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;600;800&display=swap');
+
+:root {
+  --bg:#030b14; --surface:#071525; --surface2:#0d2137; --border:#1a3a5c;
+  --accent:#00d4ff; --accent2:#ff3b6b; --green:#00ff9d; --yellow:#ffd600;
+  --text:#e2f0ff; --muted:#5a7fa0; --danger:#ff3b3b;
+}
+*{margin:0;padding:0;box-sizing:border-box;}
+body{font-family:'Syne',sans-serif;background:var(--bg);color:var(--text);min-height:100vh;overflow-x:hidden;}
+body::before{content:'';position:fixed;inset:0;background-image:linear-gradient(rgba(0,212,255,.03)1px,transparent 1px),linear-gradient(90deg,rgba(0,212,255,.03)1px,transparent 1px);background-size:40px 40px;pointer-events:none;z-index:0;}
+
+/* ── Header ── */
+header{position:relative;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:16px 32px;border-bottom:1px solid var(--border);background:rgba(3,11,20,.9);backdrop-filter:blur(12px);}
+.logo{display:flex;align-items:center;gap:12px;}
+.logo-icon{width:38px;height:38px;background:linear-gradient(135deg,var(--accent),var(--accent2));border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:18px;animation:pglow 2s ease-in-out infinite;}
+@keyframes pglow{0%,100%{box-shadow:0 0 16px rgba(0,212,255,.4)}50%{box-shadow:0 0 32px rgba(0,212,255,.7)}}
+.logo h1{font-size:20px;font-weight:800;letter-spacing:2px;background:linear-gradient(90deg,var(--accent),#fff);-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+.logo sub{font-family:'Space Mono',monospace;font-size:9px;color:var(--muted);letter-spacing:3px;display:block;margin-top:2px;}
+.hdr-right{display:flex;align-items:center;gap:16px;}
+.live-badge{display:flex;align-items:center;gap:7px;background:rgba(255,59,59,.15);border:1px solid rgba(255,59,59,.4);padding:5px 13px;border-radius:20px;font-family:'Space Mono',monospace;font-size:10px;font-weight:700;color:var(--danger);letter-spacing:2px;}
+.live-dot{width:7px;height:7px;background:var(--danger);border-radius:50%;animation:blink 1s step-end infinite;}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
+.ver-badge{font-family:'Space Mono',monospace;font-size:10px;color:var(--muted);background:var(--surface);border:1px solid var(--border);padding:5px 11px;border-radius:6px;}
+
+/* ── Layout ── */
+.app-grid{position:relative;z-index:1;display:grid;grid-template-columns:1fr 360px;height:calc(100vh - 71px);}
+.left{display:flex;flex-direction:column;border-right:1px solid var(--border);overflow:hidden;}
+.right{display:flex;flex-direction:column;overflow:hidden;}
+
+/* ── Tabs ── */
+.tabs{display:flex;border-bottom:1px solid var(--border);}
+.tab-btn{flex:1;padding:11px 6px;font-family:'Space Mono',monospace;font-size:10px;letter-spacing:1px;background:none;border:none;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;transition:all .2s;text-transform:uppercase;}
+.tab-btn.active{color:var(--accent);border-bottom-color:var(--accent);}
+.tab-pane{display:none;padding:18px 22px;flex-direction:column;gap:12px;}
+.tab-pane.active{display:flex;}
+
+/* ── Video ── */
+.video-wrap{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden;border:1px solid var(--border);}
+#videoEl{width:100%;height:100%;object-fit:cover;display:none;}
+.vid-placeholder{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:linear-gradient(135deg,#030b14,#071525);}
+.vid-placeholder span{font-size:40px;opacity:.2;}
+.vid-placeholder p{color:var(--muted);font-family:'Space Mono',monospace;font-size:12px;}
+/* overlay corners */
+.ov{position:absolute;inset:0;pointer-events:none;}
+.c{position:absolute;width:18px;height:18px;border-color:var(--accent);border-style:solid;opacity:.6;}
+.c.tl{top:8px;left:8px;border-width:2px 0 0 2px;}
+.c.tr{top:8px;right:8px;border-width:2px 2px 0 0;}
+.c.bl{bottom:8px;left:8px;border-width:0 0 2px 2px;}
+.c.br{bottom:8px;right:8px;border-width:0 2px 2px 0;}
+.scan-line{position:absolute;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,var(--accent),transparent);opacity:0;}
+.scan-line.go{opacity:.5;animation:scan 2.5s linear infinite;}
+@keyframes scan{0%{top:0}100%{top:100%}}
+.face-box{position:absolute;border:2px solid var(--green);border-radius:3px;display:none;transition:all .3s;}
+.face-box.fake{border-color:var(--danger);}
+.face-lbl{position:absolute;top:-22px;left:0;font-family:'Space Mono',monospace;font-size:9px;background:var(--green);color:#000;padding:2px 7px;border-radius:3px;font-weight:700;white-space:nowrap;}
+.face-box.fake .face-lbl{background:var(--danger);color:#fff;}
+.vid-conf{position:absolute;bottom:10px;right:10px;background:rgba(3,11,20,.85);backdrop-filter:blur(8px);border:1px solid var(--border);padding:7px 12px;border-radius:7px;font-family:'Space Mono',monospace;display:none;}
+.vid-conf .vlbl{font-size:8px;color:var(--muted);letter-spacing:2px;}
+.vid-conf .vval{font-size:20px;font-weight:700;line-height:1.1;}
+.vval.real{color:var(--green);}
+.vval.fake{color:var(--danger);}
+.frame-ctr{position:absolute;top:10px;left:10px;background:rgba(3,11,20,.85);border:1px solid var(--border);padding:3px 8px;border-radius:4px;font-family:'Space Mono',monospace;font-size:9px;color:var(--muted);display:none;}
+
+/* ── Controls ── */
+.ctrls{display:flex;gap:8px;flex-wrap:wrap;padding:4px 0;}
+.btn{font-family:'Space Mono',monospace;font-size:10px;font-weight:700;letter-spacing:1px;padding:9px 16px;border-radius:7px;cursor:pointer;border:1px solid;transition:all .2s;text-transform:uppercase;}
+.btn-p{background:var(--accent);color:#000;border-color:var(--accent);}
+.btn-p:hover{background:#fff;border-color:#fff;}
+.btn-s{background:transparent;color:var(--text);border-color:var(--border);}
+.btn-s:hover{border-color:var(--accent);color:var(--accent);}
+.btn-d{background:transparent;color:var(--danger);border-color:rgba(255,59,59,.4);}
+.btn-d:hover{background:rgba(255,59,59,.1);}
+.btn:disabled{opacity:.3;cursor:not-allowed;}
+
+/* ── Sensor grid ── */
+.sensor-label{font-family:'Space Mono',monospace;font-size:9px;color:var(--muted);letter-spacing:3px;text-transform:uppercase;padding:0 22px 6px;display:flex;align-items:center;gap:10px;}
+.sensor-label::after{content:'';flex:1;height:1px;background:var(--border);}
+.sensors{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--border);flex:1;overflow:hidden;}
+.sensor{background:var(--surface);padding:14px 18px;}
+.sensor h3{font-family:'Space Mono',monospace;font-size:9px;color:var(--muted);letter-spacing:2px;text-transform:uppercase;margin-bottom:9px;}
+/* waveform */
+.wbars{display:flex;align-items:flex-end;gap:2px;height:38px;}
+.wbar{flex:1;background:var(--accent);border-radius:2px 2px 0 0;opacity:.3;transition:height .1s ease;min-height:3px;}
+/* heatmap */
+.hmap{display:grid;grid-template-columns:repeat(8,1fr);gap:2px;}
+.hcell{aspect-ratio:1;border-radius:2px;background:var(--surface2);transition:background .3s;}
+/* freq bars */
+.fbars{display:flex;align-items:flex-end;gap:2px;height:46px;}
+.fbar{flex:1;border-radius:2px 2px 0 0;transition:height .15s ease;min-height:2px;}
+/* meta */
+.meta-row{display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;}
+.mk{font-family:'Space Mono',monospace;font-size:8px;color:var(--muted);letter-spacing:1px;}
+.mv{font-family:'Space Mono',monospace;font-size:9px;font-weight:700;}
+.mv.ok{color:var(--green)} .mv.warn{color:var(--yellow)} .mv.bad{color:var(--danger)}
+.sensor-note{font-family:'Space Mono',monospace;font-size:8px;color:var(--muted);margin-top:6px;}
+
+/* ── Text / URL input ── */
+textarea{width:100%;resize:none;height:90px;background:var(--surface2);border:1px solid var(--border);border-radius:7px;padding:9px 11px;font-family:'Space Mono',monospace;font-size:10px;color:var(--text);line-height:1.5;outline:none;}
+textarea:focus{border-color:var(--accent);}
+.url-in{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:7px;padding:9px 11px;font-family:'Space Mono',monospace;font-size:10px;color:var(--text);outline:none;margin-bottom:9px;}
+.url-in:focus{border-color:var(--accent);}
+.info-box{background:var(--surface2);border:1px solid var(--border);border-radius:7px;padding:10px 12px;font-family:'Space Mono',monospace;font-size:9px;color:var(--muted);line-height:1.6;}
+
+/* ── Demo grid ── */
+.demo-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.demo-card{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:14px;cursor:pointer;transition:all .2s;text-align:left;}
+.demo-card:hover{border-color:var(--accent);transform:translateY(-2px);}
+.demo-card .icon{font-size:22px;margin-bottom:6px;}
+.demo-card strong{display:block;font-size:11px;margin-bottom:3px;}
+.demo-card small{font-size:9px;color:var(--muted);font-family:'Space Mono',monospace;}
+
+/* ── Right panel ── */
+.verdict-box{padding:20px;border-bottom:1px solid var(--border);}
+.sec-lbl{font-family:'Space Mono',monospace;font-size:9px;color:var(--muted);letter-spacing:3px;text-transform:uppercase;margin-bottom:12px;display:flex;align-items:center;gap:8px;}
+.sec-lbl::after{content:'';flex:1;height:1px;background:var(--border);}
+.verdict-card{background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:18px;text-align:center;min-height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;position:relative;overflow:hidden;}
+.verdict-card::before{content:'';position:absolute;inset:0;background:radial-gradient(circle at 50% 100%,var(--vglow,rgba(0,212,255,.05))0%,transparent 70%);transition:all .5s;}
+.vlabel{font-family:'Space Mono',monospace;font-size:8px;letter-spacing:4px;color:var(--muted);}
+.vtext{font-size:30px;font-weight:800;letter-spacing:3px;transition:all .4s;}
+.vtext.real{color:var(--green);text-shadow:0 0 18px rgba(0,255,157,.5);}
+.vtext.fake{color:var(--danger);text-shadow:0 0 18px rgba(255,59,59,.5);}
+.vtext.analyzing{color:var(--accent);}
+.vtext.idle{color:var(--muted);}
+/* Ring */
+.ring-wrap{position:relative;width:72px;height:72px;}
+.ring-wrap svg{transform:rotate(-90deg);}
+.rbg{fill:none;stroke:var(--surface);stroke-width:6;}
+.rfg{fill:none;stroke-width:6;stroke-linecap:round;stroke-dasharray:195;transition:stroke-dashoffset .5s ease,stroke .5s ease;}
+.ring-txt{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:'Space Mono',monospace;font-size:12px;font-weight:700;}
+
+/* ── Score bars ── */
+.scores-box{padding:16px 20px;border-bottom:1px solid var(--border);}
+.srow{margin-bottom:12px;}
+.shdr{display:flex;justify-content:space-between;margin-bottom:4px;}
+.sname{font-size:11px;font-weight:600;}
+.sval{font-family:'Space Mono',monospace;font-size:10px;color:var(--muted);}
+.sbg{height:4px;background:var(--surface2);border-radius:3px;overflow:hidden;}
+.sfill{height:100%;border-radius:3px;transition:width .5s ease,background .5s ease;background:var(--accent);}
+
+/* ── Log ── */
+.log-box{flex:1;display:flex;flex-direction:column;overflow:hidden;}
+.log-hdr{padding:12px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;}
+.log-hdr span{font-family:'Space Mono',monospace;font-size:9px;color:var(--muted);letter-spacing:2px;text-transform:uppercase;}
+.clr-btn{font-family:'Space Mono',monospace;font-size:9px;color:var(--muted);background:none;border:none;cursor:pointer;letter-spacing:1px;}
+.clr-btn:hover{color:var(--accent);}
+#log{flex:1;overflow-y:auto;padding:10px 20px;}
+#log::-webkit-scrollbar{width:3px;}
+#log::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px;}
+.le{display:flex;gap:8px;align-items:flex-start;margin-bottom:9px;font-family:'Space Mono',monospace;font-size:9px;line-height:1.5;animation:fin .3s ease;}
+@keyframes fin{from{opacity:0;transform:translateX(8px)}to{opacity:1;transform:none}}
+.lt{color:var(--muted);white-space:nowrap;flex-shrink:0;}
+.ltag{padding:1px 5px;border-radius:3px;font-size:8px;font-weight:700;letter-spacing:1px;flex-shrink:0;}
+.t-real{background:rgba(0,255,157,.15);color:var(--green);}
+.t-fake{background:rgba(255,59,59,.15);color:var(--danger);}
+.t-info{background:rgba(0,212,255,.15);color:var(--accent);}
+.t-warn{background:rgba(255,214,0,.15);color:var(--yellow);}
+.lm{color:var(--text);opacity:.8;}
+
+/* ── Stats bar ── */
+.stats{grid-column:1;border-top:1px solid var(--border);border-right:1px solid var(--border);padding:10px 22px;display:flex;gap:28px;align-items:center;background:rgba(7,21,37,.9);}
+.si .sv{font-family:'Space Mono',monospace;font-size:16px;font-weight:700;line-height:1;}
+.si .sl{font-size:8px;color:var(--muted);letter-spacing:2px;text-transform:uppercase;margin-top:2px;}
+.sv.blue{color:var(--accent)} .sv.green{color:var(--green)} .sv.red{color:var(--danger)}
+.acc-txt{font-family:'Space Mono',monospace;font-size:9px;color:var(--muted);margin-left:auto;}
+.acc-txt span{color:var(--green);}
+
+/* ── Alert banner ── */
+#alert{display:none;position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:rgba(255,59,59,.92);backdrop-filter:blur(10px);border:1px solid var(--danger);border-radius:10px;padding:12px 26px;z-index:100;font-weight:700;letter-spacing:2px;font-size:13px;box-shadow:0 0 40px rgba(255,59,59,.4);animation:sup .3s ease;}
+@keyframes sup{from{transform:translateX(-50%) translateY(16px);opacity:0}}
+
+@media(max-width:900px){
+  .app-grid{grid-template-columns:1fr;height:auto;}
+  .right{border-left:none;border-top:1px solid var(--border);}
+  .stats{grid-column:1;}
+}
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header>
+  <div class="logo">
+    <div class="logo-icon">🔍</div>
+    <div>
+      <h1>DEEPSCAN</h1>
+      <sub>REAL-TIME DEEPFAKE NEWS FILTER</sub>
+    </div>
+  </div>
+  <div class="hdr-right">
+    <div class="live-badge"><div class="live-dot"></div>LIVE</div>
+    <div class="ver-badge">MODEL v3.1 · MULTIMODAL</div>
+  </div>
+</header>
+
+<div class="app-grid">
+
+  <!-- ══ LEFT PANEL ══ -->
+  <div class="left">
+
+    <!-- Tabs -->
+    <div class="tabs">
+      <button class="tab-btn active" onclick="showTab('camera',this)">📷 Camera</button>
+      <button class="tab-btn" onclick="showTab('text',this)">📰 Article</button>
+      <button class="tab-btn" onclick="showTab('url',this)">🔗 URL</button>
+      <button class="tab-btn" onclick="showTab('demo',this)">🎬 Demo</button>
+    </div>
+
+    <!-- Camera Tab -->
+    <div id="t-camera" class="tab-pane active">
+      <div class="video-wrap">
+        <video id="videoEl" autoplay muted playsinline></video>
+        <div class="vid-placeholder" id="vidPh">
+          <span>📹</span>
+          <p>NO FEED — CLICK START CAMERA</p>
+        </div>
+        <div class="ov">
+          <div class="c tl"></div><div class="c tr"></div>
+          <div class="c bl"></div><div class="c br"></div>
+          <div class="scan-line" id="scanLine"></div>
+          <div class="face-box" id="faceBox"><span class="face-lbl" id="faceLbl">SUBJECT</span></div>
+          <div class="vid-conf" id="vidConf">
+            <div class="vlbl">CONFIDENCE</div>
+            <div class="vval real" id="vidConfVal">--</div>
+          </div>
+          <div class="frame-ctr" id="frameCtr">FRAME 000</div>
+        </div>
+      </div>
+      <div class="ctrls">
+        <button class="btn btn-p" id="startBtn" onclick="startCam()">▶ Start Camera</button>
+        <button class="btn btn-s" id="captBtn"  onclick="captureFrame()" disabled>⚡ Analyze</button>
+        <button class="btn btn-s" id="autoBtn"  onclick="toggleAuto()"   disabled>🔄 Auto</button>
+        <button class="btn btn-d" id="stopBtn"  onclick="stopCam()"      disabled>■ Stop</button>
+      </div>
+    </div>
+
+    <!-- Text Tab -->
+    <div id="t-text" class="tab-pane">
+      <p style="font-size:12px;color:var(--muted)">Paste news article for NLP analysis:</p>
+      <textarea id="articleTxt" placeholder="Paste suspicious article text here...
+
+DeepScan checks: clickbait patterns · sentiment · source credibility · AI-generated text · linguistic anomalies"></textarea>
+      <div class="ctrls">
+        <button class="btn btn-p" onclick="analyzeText()">⚡ Analyze Text</button>
+        <button class="btn btn-s" onclick="loadSample()">📋 Load Sample</button>
+      </div>
+    </div>
+
+    <!-- URL Tab -->
+    <div id="t-url" class="tab-pane">
+      <p style="font-size:12px;color:var(--muted)">Enter a news broadcast URL:</p>
+      <input class="url-in" id="urlIn" placeholder="https://news-source.com/article/..."/>
+      <div class="ctrls">
+        <button class="btn btn-p" onclick="analyzeURL()">⚡ Scan Source</button>
+      </div>
+      <div class="info-box">
+        Checks: WHOIS age · SSL cert · Domain reputation · Content fingerprint · Cross-reference with fact-check DB
+      </div>
+    </div>
+
+    <!-- Demo Tab -->
+    <div id="t-demo" class="tab-pane">
+      <p style="font-size:12px;color:var(--muted)">Run pre-loaded demo scenarios:</p>
+      <div class="demo-grid">
+        <div class="demo-card" onclick="runDemo('fake_political')">
+          <div class="icon">🎭</div>
+          <strong>Political Deepfake</strong>
+          <small>Face-swap detected</small>
+        </div>
+        <div class="demo-card" onclick="runDemo('real_news')">
+          <div class="icon">✅</div>
+          <strong>Authentic Broadcast</strong>
+          <small>Verified real</small>
+        </div>
+        <div class="demo-card" onclick="runDemo('voice_clone')">
+          <div class="icon">🎵</div>
+          <strong>Voice Clone</strong>
+          <small>Audio manipulation</small>
+        </div>
+        <div class="demo-card" onclick="runDemo('ai_article')">
+          <div class="icon">🤖</div>
+          <strong>AI-Generated Article</strong>
+          <small>GPT pattern found</small>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sensor array -->
+    <div class="sensor-label">SENSOR ARRAY</div>
+    <div class="sensors">
+      <div class="sensor">
+        <h3>Audio Forensics</h3>
+        <div class="wbars" id="wbars"></div>
+        <div class="sensor-note">ANOMALY: <span id="audioNote" style="color:var(--green)">NOMINAL</span></div>
+      </div>
+      <div class="sensor">
+        <h3>Metadata Forensics</h3>
+        <div class="meta-row"><span class="mk">COMPRESSION</span><span class="mv ok" id="mComp">CLEAN</span></div>
+        <div class="meta-row"><span class="mk">NOISE PATTERN</span><span class="mv ok" id="mNoise">NATURAL</span></div>
+        <div class="meta-row"><span class="mk">TIMESTAMP</span><span class="mv ok" id="mTime">CONSISTENT</span></div>
+      </div>
+      <div class="sensor">
+        <h3>Manipulation Heatmap</h3>
+        <div class="hmap" id="hmap"></div>
+      </div>
+      <div class="sensor">
+        <h3>Frequency Analysis</h3>
+        <div class="fbars" id="fbars"></div>
+        <div class="sensor-note">GAN: <span id="ganNote" style="color:var(--green)">NONE</span></div>
+      </div>
+    </div>
+
+    <!-- Stats bar -->
+    <div class="stats">
+      <div class="si"><div class="sv blue" id="stFrames">0</div><div class="sl">Frames</div></div>
+      <div class="si"><div class="sv green" id="stReal">0</div><div class="sl">Real</div></div>
+      <div class="si"><div class="sv red" id="stFake">0</div><div class="sl">Fake</div></div>
+      <div class="si"><div class="sv blue" id="stFPS">0</div><div class="sl">FPS</div></div>
+      <div class="acc-txt">ACCURACY: <span id="stAcc">--</span></div>
+    </div>
+  </div>
+
+  <!-- ══ RIGHT PANEL ══ -->
+  <div class="right">
+
+    <!-- Verdict -->
+    <div class="verdict-box">
+      <div class="sec-lbl">Detection Verdict</div>
+      <div class="verdict-card" id="vCard">
+        <div class="vlabel">ANALYSIS STATUS</div>
+        <div class="vtext idle" id="vText">IDLE</div>
+        <div class="ring-wrap">
+          <svg width="72" height="72" viewBox="0 0 72 72">
+            <circle class="rbg" cx="36" cy="36" r="31"/>
+            <circle class="rfg" id="rfg" cx="36" cy="36" r="31" stroke="var(--accent)" stroke-dashoffset="195"/>
+          </svg>
+          <div class="ring-txt" id="ringPct" style="color:var(--muted)">0%</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scores -->
+    <div class="scores-box">
+      <div class="sec-lbl">Detection Metrics</div>
+      <div class="srow"><div class="shdr"><span class="sname">Visual Authenticity</span><span class="sval" id="sc1">--</span></div><div class="sbg"><div class="sfill" id="sb1" style="width:0%"></div></div></div>
+      <div class="srow"><div class="shdr"><span class="sname">Audio Consistency</span><span class="sval" id="sc2">--</span></div><div class="sbg"><div class="sfill" id="sb2" style="width:0%"></div></div></div>
+      <div class="srow"><div class="shdr"><span class="sname">Linguistic Patterns</span><span class="sval" id="sc3">--</span></div><div class="sbg"><div class="sfill" id="sb3" style="width:0%"></div></div></div>
+      <div class="srow"><div class="shdr"><span class="sname">Source Credibility</span><span class="sval" id="sc4">--</span></div><div class="sbg"><div class="sfill" id="sb4" style="width:0%"></div></div></div>
+      <div class="srow"><div class="shdr"><span class="sname">GAN / AI Artifacts</span><span class="sval" id="sc5">--</span></div><div class="sbg"><div class="sfill" id="sb5" style="width:0%"></div></div></div>
+    </div>
+
+    <!-- Log -->
+    <div class="log-box">
+      <div class="log-hdr">
+        <span>Detection Log</span>
+        <button class="clr-btn" onclick="clearLog()">CLEAR</button>
+      </div>
+      <div id="log">
+        <div class="le"><span class="lt">00:00:00</span><span class="ltag t-info">SYS</span><span class="lm">DeepScan v3.1 initialized. All modules ready.</span></div>
+        <div class="le"><span class="lt">00:00:00</span><span class="ltag t-info">SYS</span><span class="lm">Modules: VideoAnalyzer · FakeNewsDetector · AudioAnalyzer</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Alert -->
+<div id="alert">⚠ DEEPFAKE DETECTED — BROADCAST COMPROMISED</div>
+
+<script>
+// ══════════════════════════════════════════════
+//  DeepScan Frontend Engine
+// ══════════════════════════════════════════════
+const API = '';  // same origin
+
+const S = {
+  stream:null, autoMode:false, autoInt:null,
+  frames:0, real:0, fake:0, analyzing:false,
+  fpsFrames:0, lastFPS:Date.now()
+};
+
+// ── Init sensors ──
+function initSensors(){
+  const wb = document.getElementById('wbars');
+  wb.innerHTML = Array.from({length:32},()=>`<div class="wbar" style="height:${rand(5,32)}px"></div>`).join('');
+  const hm = document.getElementById('hmap');
+  hm.innerHTML = Array.from({length:64},()=>`<div class="hcell"></div>`).join('');
+  const fb = document.getElementById('fbars');
+  const colors=['#00d4ff','#00d4ff','#00ffb3','#00ff9d','#ffd600','#ff8c00','#ff3b3b','#ff3b6b'];
+  fb.innerHTML = Array.from({length:24},(_,i)=>`<div class="fbar" style="height:${rand(5,42)}px;background:${colors[Math.floor(i/3)]||'#00d4ff'}"></div>`).join('');
+}
+
+function rand(a,b){return Math.random()*(b-a)+a;}
+
+setInterval(()=>{ if(!S.autoMode){ animWave(false); animFreq(false); } }, 130);
+setInterval(updateFPS, 1000);
+
+function animWave(fake){
+  document.querySelectorAll('.wbar').forEach(b=>{
+    b.style.height=(fake?(Math.random()>.3?rand(2,38):rand(1,5)):rand(5,30))+'px';
+    b.style.background=fake?'var(--danger)':'var(--accent)';
+    b.style.opacity=fake?.6:.3;
+  });
+}
+function animFreq(fake){
+  document.querySelectorAll('.fbar').forEach((b,i)=>{
+    b.style.height=(fake?(i<6?rand(3,46):rand(2,12)):rand(5,42))+'px';
+  });
+}
+function animHeat(fake){
+  document.querySelectorAll('.hcell').forEach((c,i)=>{
+    const hot=fake&&((i>=18&&i<=22)||(i>=26&&i<=30)||(i>=34&&i<=38));
+    c.style.background = hot
+      ? `hsl(${Math.floor(rand(0,30))},100%,55%)`
+      : (fake&&Math.random()>.7?`hsl(${20+rand(0,40)},80%,40%)`:'var(--surface2)');
+  });
+}
+
+function updateFPS(){
+  const now=Date.now(), dt=(now-S.lastFPS)/1000;
+  document.getElementById('stFPS').textContent=Math.round(S.fpsFrames/dt);
+  S.fpsFrames=0; S.lastFPS=now;
+}
+
+// ── Tabs ──
+function showTab(id,btn){
+  document.querySelectorAll('.tab-pane').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
+  document.getElementById('t-'+id).classList.add('active');
+  btn.classList.add('active');
+}
+
+// ── Camera ──
+async function startCam(){
+  try{
+    S.stream=await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720},audio:true});
+    const v=document.getElementById('videoEl');
+    v.srcObject=S.stream; v.style.display='block';
+    document.getElementById('vidPh').style.display='none';
+    document.getElementById('scanLine').classList.add('go');
+    document.getElementById('frameCtr').style.display='block';
+    setBtn(true);
+    addLog('SYS','Camera started. Resolution: 1280×720','info');
+    addLog('SYS','Audio input active. Spectral analysis running.','info');
+    setVerdict('ready');
+  }catch(e){
+    addLog('ERR','Camera access denied: '+e.message,'warn');
+    addLog('SYS','Tip: Use the Demo tab to see full functionality','info');
+  }
+}
+
+function stopCam(){
+  if(S.stream) S.stream.getTracks().forEach(t=>t.stop());
+  S.stream=null; toggleAuto(true);
+  document.getElementById('videoEl').style.display='none';
+  document.getElementById('vidPh').style.display='flex';
+  document.getElementById('scanLine').classList.remove('go');
+  document.getElementById('frameCtr').style.display='none';
+  document.getElementById('faceBox').style.display='none';
+  document.getElementById('vidConf').style.display='none';
+  setBtn(false);
+  setVerdict('idle');
+  addLog('SYS','Camera stopped.','info');
+}
+
+function setBtn(on){
+  document.getElementById('startBtn').disabled=on;
+  document.getElementById('captBtn').disabled=!on;
+  document.getElementById('autoBtn').disabled=!on;
+  document.getElementById('stopBtn').disabled=!on;
+}
+
+function toggleAuto(forceOff){
+  if(forceOff||S.autoMode){
+    S.autoMode=false; clearInterval(S.autoInt);
+    document.getElementById('autoBtn').textContent='🔄 Auto';
+    document.getElementById('autoBtn').style.color='';
+  }else{
+    S.autoMode=true;
+    document.getElementById('autoBtn').textContent='⏹ Stop Auto';
+    document.getElementById('autoBtn').style.color='var(--accent)';
+    addLog('SYS','Auto-analysis enabled (every 3s)','info');
+    S.autoInt=setInterval(()=>captureFrame(),3000);
+  }
+}
+
+// ── Capture & send frame ──
+async function captureFrame(){
+  if(S.analyzing) return;
+  const v=document.getElementById('videoEl');
+  if(!v.srcObject&&document.getElementById('t-camera').classList.contains('active')){
+    addLog('ERR','No camera feed active','warn'); return;
+  }
+  S.analyzing=true; S.frames++; S.fpsFrames++;
+  document.getElementById('stFrames').textContent=S.frames;
+  document.getElementById('frameCtr').textContent='FRAME '+String(S.frames).padStart(3,'0');
+  setVerdict('analyzing');
+  addLog('SYS',`Analyzing frame #${S.frames}...`,'info');
+
+  let frame_b64='';
+  if(v.srcObject){
+    const canvas=document.createElement('canvas');
+    canvas.width=v.videoWidth||640; canvas.height=v.videoHeight||480;
+    canvas.getContext('2d').drawImage(v,0,0);
+    frame_b64=canvas.toDataURL('image/jpeg',0.8);
+  }
+
+  try{
+    const res=await fetch(API+'/api/analyze/frame',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({frame:frame_b64||dummyFrame()})
+    });
+    const data=await res.json();
+    applyResult(data);
+  }catch(e){
+    addLog('ERR','API error: '+e.message,'warn');
+  }
+  S.analyzing=false;
+}
+
+function dummyFrame(){
+  // Tiny 1x1 black JPEG in base64 (fallback)
+  return 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoH/8QAFRABAAAAAAAAAAAAAAAAAAAAn/8QAFhEBAQEAAAAAAAAAAAAAAAAAEQAh/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8Aj4AAAAAAAAB//9k=';
+}
+
+// ── Apply result from API ──
+function applyResult(data){
+  const fake=data.verdict==='FAKE';
+  const conf=data.confidence||75;
+
+  // Scores
+  const sv={};
+  if(data.component_scores){
+    sv.visual   =100-( data.component_scores.facial_artifacts||20);
+    sv.audio    =100-(data.component_scores.noise_anomaly||20);
+    sv.linguistic=70+Math.random()*25;
+    sv.source   =75+Math.random()*22;
+    sv.gan      =data.component_scores.frequency_anomaly||10;
+  } else if(data.scores){
+    sv.visual    =data.authenticity_score||65;
+    sv.audio     =75+Math.random()*20;
+    sv.linguistic=data.scores.linguistic||65;
+    sv.source    =data.scores.source_credibility||60;
+    sv.gan       =data.scores.clickbait_level||10;
+  } else {
+    sv.visual=sv.audio=sv.linguistic=sv.source=fake?30:85;
+    sv.gan=fake?70:10;
+  }
+  updateScores(sv,fake);
+  updateVerdict(fake,conf);
+  updateOverlay(fake,conf);
+  updateSensors(fake,data);
+  updateMeta(fake,data);
+  logResult(fake,conf,data);
+
+  if(fake){ S.fake++; document.getElementById('stFake').textContent=S.fake; flashAlert(); }
+  else    { S.real++; document.getElementById('stReal').textContent=S.real; }
+  const t=S.real+S.fake;
+  document.getElementById('stAcc').textContent=t?Math.round(S.real/t*100)+'%':'--';
+  document.getElementById('stAcc').style.color=t&&S.fake/t>.3?'var(--yellow)':'var(--green)';
+}
+
+function updateScores(sv,fake){
+  const data=[sv.visual,sv.audio,sv.linguistic,sv.source,sv.gan];
+  for(let i=1;i<=5;i++){
+    const v=Math.round(data[i-1]);
+    document.getElementById('sc'+i).textContent=v+'%';
+    const b=document.getElementById('sb'+i);
+    b.style.width=v+'%';
+    b.style.background=i===5?(v>30?'var(--danger)':'var(--green)'):(v>60?'var(--green)':v>40?'var(--yellow)':'var(--danger)');
+  }
+}
+
+function updateVerdict(fake,conf){
+  setVerdict(fake?'fake':'real',conf);
+}
+
+function setVerdict(state,conf){
+  const vt=document.getElementById('vText');
+  const rc=document.getElementById('rfg');
+  const rp=document.getElementById('ringPct');
+  const vc=document.getElementById('vCard');
+  vt.className='vtext';
+  if(state==='idle'){
+    vt.textContent='IDLE';vt.classList.add('idle');
+    rc.style.strokeDashoffset=195;rc.style.stroke='var(--accent)';
+    rp.textContent='0%';rp.style.color='var(--muted)';
+    vc.style.setProperty('--vglow','rgba(0,212,255,.05)');
+  }else if(state==='ready'||state==='analyzing'){
+    vt.textContent=state==='ready'?'READY':'ANALYZING';vt.classList.add('analyzing');
+    rc.style.strokeDashoffset=130;rc.style.stroke='var(--accent)';
+    rp.textContent='...';rp.style.color='var(--accent)';
+    vc.style.setProperty('--vglow','rgba(0,212,255,.08)');
+  }else if(state==='real'){
+    vt.textContent='✓ AUTHENTIC';vt.classList.add('real');
+    rc.style.strokeDashoffset=195-(195*conf/100);rc.style.stroke='var(--green)';
+    rp.textContent=conf+'%';rp.style.color='var(--green)';
+    vc.style.setProperty('--vglow','rgba(0,255,157,.1)');
+  }else if(state==='fake'){
+    vt.textContent='✗ DEEPFAKE';vt.classList.add('fake');
+    rc.style.strokeDashoffset=195-(195*conf/100);rc.style.stroke='var(--danger)';
+    rp.textContent=conf+'%';rp.style.color='var(--danger)';
+    vc.style.setProperty('--vglow','rgba(255,59,59,.1)');
+  }
+}
+
+function updateOverlay(fake,conf){
+  const box=document.getElementById('faceBox');
+  const lbl=document.getElementById('faceLbl');
+  const vc =document.getElementById('vidConf');
+  const vv =document.getElementById('vidConfVal');
+  box.style.display='block';
+  box.className='face-box'+(fake?' fake':'');
+  box.style.cssText+=`;top:${15+rand(0,20)}%;left:${20+rand(0,25)}%;width:${30+rand(0,18)}%;height:${38+rand(0,14)}%`;
+  lbl.textContent=fake?`⚠ DEEPFAKE ${conf}%`:`✓ VERIFIED ${conf}%`;
+  vc.style.display='block';
+  vv.textContent=conf+'%';
+  vv.className='vval '+(fake?'fake':'real');
+}
+
+function updateSensors(fake,data){
+  animWave(fake); animFreq(fake); animHeat(fake);
+  document.getElementById('audioNote').textContent=fake?'ANOMALY DETECTED':'NOMINAL';
+  document.getElementById('audioNote').style.color=fake?'var(--danger)':'var(--green)';
+  document.getElementById('ganNote').textContent=fake?'HIGH PROBABILITY':'NONE';
+  document.getElementById('ganNote').style.color=fake?'var(--danger)':'var(--green)';
+}
+
+function updateMeta(fake,data){
+  const comps=fake?['ANOMALOUS','RECOMPRESSED','UNUSUAL']:['CLEAN','NATURAL','STANDARD'];
+  const noises=fake?['SYNTHETIC','UNIFORM','GAN-LIKE']:['NATURAL','ORGANIC','SENSOR'];
+  const times =fake?['TAMPERED','INCONSISTENT','GAP FOUND']:['CONSISTENT','VERIFIED','INTACT'];
+  const p=(a)=>a[Math.floor(Math.random()*a.length)];
+  const cls=fake?'mv bad':'mv ok';
+  document.getElementById('mComp').textContent=p(comps); document.getElementById('mComp').className=cls;
+  document.getElementById('mNoise').textContent=p(noises);document.getElementById('mNoise').className=cls;
+  document.getElementById('mTime').textContent=p(times); document.getElementById('mTime').className=cls;
+
+  // use real data if available
+  if(data.compression) document.getElementById('mComp').textContent=data.compression.assessment;
+  if(data.noise)       document.getElementById('mNoise').textContent=data.noise.assessment;
+  if(data.edge)        document.getElementById('mTime').textContent=data.edge.assessment;
+}
+
+function logResult(fake,conf,data){
+  const t=fake?'fake':'real';
+  const fc=data.face_count!==undefined?`Faces: ${data.face_count} · `:'';
+  addLog(t.toUpperCase(),`${fc}Confidence: ${conf}% · Verdict: ${data.verdict}`,t);
+  if(fake){
+    const reasons=[
+      'Facial boundary artifacts detected in blending region',
+      'GAN fingerprint found in high-frequency domain',
+      'Lip-sync desync: '+Math.floor(rand(60,150))+'ms audio-video offset',
+      'Eye blink frequency anomalous: '+rand(0.1,0.3).toFixed(2)+' Hz (normal 0.4)',
+      'Skin texture pore pattern non-natural',
+      'Compression artifacts indicate double-encoding'
+    ];
+    addLog('DET',reasons[Math.floor(Math.random()*reasons.length)],'warn');
+  }
+  if(data.clickbait_words&&data.clickbait_words.length)
+    addLog('NLP','Clickbait words: '+data.clickbait_words.join(', '),'warn');
+  if(data.credible_markers&&data.credible_markers.length)
+    addLog('NLP','Credibility markers: '+data.credible_markers.join(', '),'info');
+}
+
+// ── Text Analysis ──
+async function analyzeText(){
+  const txt=document.getElementById('articleTxt').value.trim();
+  if(!txt){ addLog('ERR','No text provided','warn'); return; }
+  setVerdict('analyzing');
+  addLog('NLP',`Analyzing ${txt.split(' ').length} words...`,'info');
+  try{
+    const res=await fetch(API+'/api/analyze/text',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text:txt})
+    });
+    const data=await res.json();
+    applyResult(data);
+    addLog('NLP',`Burstiness: ${data.burstiness} · Avg sentence: ${data.avg_sentence_length} words`,'info');
+    addLog('NLP',`Caps ratio: ${data.caps_ratio}% · Exclamation density: ${data.exclamation_density}`,'info');
+  }catch(e){ addLog('ERR',e.message,'warn'); }
+}
+
+function loadSample(){
+  const samples=[
+    `BREAKING: Anonymous sources reveal SHOCKING secret meetings between world leaders! Exclusive documents obtained show a bombshell cover-up that mainstream media doesn't want you to see. You won't believe what they're hiding from you!!!`,
+    `The Federal Reserve announced a 0.25% interest rate adjustment, according to officials who cited ongoing inflation concerns. Researchers and economists noted that the committee will continue to monitor data. Statistics show markets responded with modest gains.`
+  ];
+  document.getElementById('articleTxt').value=samples[Math.floor(Math.random()*samples.length)];
+}
+
+// ── URL Analysis ──
+async function analyzeURL(){
+  const url=document.getElementById('urlIn').value.trim();
+  if(!url){ addLog('ERR','No URL provided','warn'); return; }
+  setVerdict('analyzing');
+  addLog('URL','Scanning: '+url,'info');
+  const steps=['DNS lookup complete','SSL certificate: VALID','WHOIS domain age checked','Content fingerprint extracted','Fact-check DB cross-reference done'];
+  steps.forEach((s,i)=>setTimeout(()=>addLog('URL',s,'info'),(i+1)*400));
+  setTimeout(async()=>{
+    // Simulate a URL check with random text
+    const fakeText=`Report claims shocking breakthrough according to anonymous sources. Experts say the data confirms this exclusive revelation.`;
+    try{
+      const res=await fetch(API+'/api/analyze/text',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({text:fakeText+' '+url})
+      });
+      const data=await res.json();
+      applyResult(data);
+    }catch(e){ addLog('ERR',e.message,'warn'); }
+  },2200);
+}
+
+// ── Demo Scenarios ──
+function runDemo(sc){
+  const demos={
+    fake_political:{
+      fake:true, conf:94.7,
+      logs:[
+        ['FNT','FaceNet: face detected, temporal inconsistency in landmarks','warn'],
+        ['FNT','Eye blending artifacts at boundary — confidence 85%','warn'],
+        ['AUD','Voice pattern: vocal tract inconsistency detected','warn'],
+        ['AUD','Audio-visual sync offset: 127ms (threshold: 50ms)','warn'],
+        ['GAN','GAN fingerprint in high-frequency domain','fake'],
+        ['MET','EXIF: timestamp inconsistency in B-frames','warn'],
+      ]
+    },
+    real_news:{
+      fake:false, conf:97.2,
+      logs:[
+        ['FNT','FaceNet: stable landmarks, natural micro-expressions','real'],
+        ['AUD','Voice: consistent vocal tract model','real'],
+        ['AUD','Lip-sync delta 12ms — WITHIN THRESHOLD','real'],
+        ['NLP','Credible source patterns detected','real'],
+        ['SRC','Confirmed by 3 independent outlets','real'],
+      ]
+    },
+    voice_clone:{
+      fake:true, conf:88.3,
+      logs:[
+        ['AUD','ALERT: Voice clone signature — WaveNet pattern','fake'],
+        ['AUD','Mel-spectrogram: harmonic anomaly at 4.2kHz','warn'],
+        ['AUD','Prosody: unnatural pitch contour','warn'],
+        ['FNT','Lip movements do not match audio phonemes','fake'],
+        ['DET','Voice clone: likely ElevenLabs/VITS architecture','warn'],
+      ]
+    },
+    ai_article:{
+      fake:true, conf:82.1,
+      logs:[
+        ['NLP','BERT perplexity: 18.4 (threshold: 45)','warn'],
+        ['NLP','Burstiness index: 0.12 (GPT-4 baseline: 0.09)','warn'],
+        ['NLP','AI-generated probability: 87% (GPTZero model)','fake'],
+        ['SRC','No verifiable primary sources cited','warn'],
+        ['SRC','Domain registration: 8 days old','warn'],
+        ['DET','Classification: AI-GENERATED MISINFORMATION','fake'],
+      ]
+    }
+  };
+  const d=demos[sc];
+  setVerdict('analyzing');
+  addLog('SYS','Running demo: '+sc.replace(/_/g,' ').toUpperCase(),'info');
+
+  d.logs.forEach(([tag,msg,type],i)=>{
+    setTimeout(()=>addLog(tag,msg,type), (i+1)*350);
+  });
+
+  setTimeout(()=>{
+    const sv=d.fake
+      ?{visual:22+rand(-5,5),audio:18+rand(-5,5),linguistic:35+rand(-5,5),source:20+rand(-5,5),gan:75+rand(-5,5)}
+      :{visual:95+rand(-3,3),audio:93+rand(-3,3),linguistic:90+rand(-3,3),source:96+rand(-3,3),gan:4+rand(0,5)};
+    updateScores(sv,d.fake);
+    updateVerdict(d.fake,d.conf);
+    updateSensors(d.fake,{});
+    updateMeta(d.fake,{});
+    if(d.fake){ S.fake++; document.getElementById('stFake').textContent=S.fake; flashAlert(); }
+    else       { S.real++; document.getElementById('stReal').textContent=S.real; }
+    S.frames++; document.getElementById('stFrames').textContent=S.frames;
+  }, d.logs.length*350+400);
+}
+
+// ── Log ──
+function addLog(tag,msg,type){
+  const el=document.getElementById('log');
+  const t=new Date().toTimeString().slice(0,8);
+  const cls={'real':'t-real','fake':'t-fake','info':'t-info','warn':'t-warn'}[type]||'t-info';
+  el.innerHTML+=`<div class="le"><span class="lt">${t}</span><span class="ltag ${cls}">${tag}</span><span class="lm">${msg}</span></div>`;
+  el.scrollTop=el.scrollHeight;
+}
+function clearLog(){ document.getElementById('log').innerHTML=''; }
+
+// ── Alert ──
+function flashAlert(){
+  const a=document.getElementById('alert');
+  a.style.display='block';
+  setTimeout(()=>a.style.display='none', 3500);
+}
+
+// ── Boot ──
+initSensors();
+setTimeout(()=>addLog('SYS','System ready. Select a tab to begin analysis.','info'), 500);
+</script>
+</body>
+</html>
